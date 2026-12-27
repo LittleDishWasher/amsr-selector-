@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121018">
+<title>ASMR Mixer</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#121018;color:#f1eef8;font:16px system-ui,sans-serif;margin:0;overflow-x:hidden}
+#top{position:sticky;top:0;z-index:2;background:#121018ee;display:flex;align-items:center;gap:8px;padding:10px 14px;min-height:64px}
+#top h1{font-size:20px;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#screen{max-width:600px;margin:0 auto;padding:4px 14px 80px}
+.fwd{animation:fwd .25s ease-out}.back{animation:back .25s ease-out}
+@keyframes fwd{from{transform:translateX(40px);opacity:0}}@keyframes back{from{transform:translateX(-40px);opacity:0}}
+input[type=time]{min-width:130px}button,input,select,.btn{font:inherit;color:inherit;border:0;border-radius:14px;background:#2b2738;padding:12px;min-height:48px;max-width:100%}
+button:active{transform:scale(.97)}
+.big,.btn{display:block;width:100%;margin:10px 0;padding:18px;text-align:left;font-size:18px;font-weight:600;text-decoration:none}
+.main{background:#6d4fd1}
+.big small{display:block;font-weight:400;font-size:13px;margin-top:4px}
+small{color:#bbb5cc}
+.card{background:#1d1a27;border-radius:16px;padding:12px;margin:10px 0}
+.vid{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#1d1a27;padding:10px;margin:8px 0}
+.thumb{width:112px;height:63px;border-radius:10px;object-fit:cover;background:#3a3350;flex:none}
+.hero{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:16px;background:#3a3350}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.n{width:72px}.time{white-space:nowrap}.nest{border-left:3px solid #b9a5ff;padding-left:10px;margin:12px 0}.sub{border-left:3px solid #6d4fd1;padding-left:10px}select.w{display:block;margin:8px 0}.w{width:100%}
+details{background:#1d1a27;border-radius:16px;margin:10px 0;padding:0 12px}
+summary{padding:16px 0;font-weight:600;font-size:18px;cursor:pointer}
+details details{background:#2b2738}
+label.check{display:flex;gap:10px;align-items:center;min-height:48px}
+input[type=checkbox]{width:24px;height:24px;min-height:0}
+#menu{position:fixed;inset:0;z-index:5;background:#000a;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#1d1a27;width:100%;max-width:600px;max-height:94vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 14px;animation:up .22s ease-out}
+.sheet>small{display:block;margin-top:14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin:10px 0}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:70px;padding:8px;font-size:13px;text-align:center}
+.tile span{font-size:22px}.add{display:block;margin:8px 0;background:#3a3350}
+@keyframes up{from{transform:translateY(60px);opacity:0}}
+</style></head><body>
+<header id="top"></header><main id="screen"></main>
+<script>
+'use strict';
+const KEY='asmrMixer';
+const blank=()=>({saved:0,key:'',pl:'',videos:[],groups:[],member:{},grp:{},all:{},limit:{},needs:{},share:{},vrules:{},vglobal:{},unlock:{},cfg:{longMin:30,gap:10,count:30,hours:0}});
+let S=blank();
+function upgrade(d){
+ const n=Object.assign(blank(),d);
+ for(const r of d.global||[])if(r.target&&r.target[0]==='v')(n.vglobal[r.target.slice(2)]||=[]).push(r);
+ for(const k in d.weight||{})if(d.weight[k]===0)n.share[k]=0;
+ delete n.weight;delete n.global;delete n.grules;delete n.timed;
+ for(const k of ['vrules','vglobal'])for(const id in n[k]){
+  const l=n[k][id];
+  for(const r of l){
+   if(r.mode==='was'||r.mode==='not')r[r.mode]={t:r.ct,n:r.n};
+   delete r.mode;delete r.ct;delete r.n;
+   for(const t of ['after','before'])if(r[t]===''||r[t]===null)delete r[t];
+  }
+  if(k==='vrules'&&l.reduce((a,r)=>a+(+r.chance||0),0)>100)for(const r of l)r.chance='';
+ }
+ for(const k of ['vrules','vglobal'])for(const id in n[k]){
+  const old=n[k][id].filter(r=>+r.delay>0);if(!old.length)continue;
+  const keep=n[k][id].filter(r=>!(+r.delay>0));
+  if(!keep.length)keep.push({chance:k==='vglobal'?10:'',target:'any'});
+  for(const r of keep)(r.also||=[]).push(...old.map(o=>({target:o.target,delay:+o.delay,chance:isSet(o.chance)?+o.chance:100})));
+  n[k][id]=keep;
+ }
+ const fix=r=>{
+  if(r.force?.t)r.force={list:[r.force.t],n:r.force.n,unit:'videos'};
+  (r.also||[]).forEach(fix);
+ };
+ for(const k of ['vrules','vglobal'])for(const id in n[k])n[k][id].forEach(fix);
+ Object.values(n.grp).forEach(fix);fix(n.all);
+ if(n.wind?.group)(n.all.also||=[]).push({after:+n.wind.after||0,force:{list:['g:'+n.wind.group],n:3,unit:'rest'}});
+ delete n.wind;delete n.locked;
+ return n;
+}
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d)S=upgrade(d)}catch(e){}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Could not save on this browser')}}
+function save(){S.saved=Date.now();store()}
+const $=id=>document.getElementById(id);
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+const byId=id=>S.videos.find(v=>v.id===id);
+const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+m+'m'};
+const groupNames=()=>['long','short',...S.groups];
+function inGroup(v,g){
+ if(g==='long')return v.sec>=S.cfg.longMin*60;
+ if(g==='short')return v.sec<S.cfg.longMin*60;
+ return (S.member[v.id]||[]).includes(g);
+}
+const matches=(v,t)=>t==='any'||(t[0]==='g'?inGroup(v,t.slice(2)):v.id===t.slice(2));
+/* the roller */
+/* set videos keep their %, the rest split what is left evenly */
+function shares(){
+ let used=0,autos=0;
+ for(const v of S.videos){const p=S.share[v.id];if(p===undefined)autos++;else used+=p}
+ const scale=used>100||(!autos&&used>0)?100/used:1,each=autos?Math.max(0,100-used)/autos:0;
+ return Object.fromEntries(S.videos.map(v=>[v.id,S.share[v.id]===undefined?each:S.share[v.id]*scale]));
+}
+function weighted(list){
+ const p=shares(),total=list.reduce((a,v)=>a+p[v.id],0);
+ if(!total)return null;
+ let r=Math.random()*total;
+ for(const v of list){r-=p[v.id];if(r<0)return v}
+}
+const isSet=x=>x!==undefined&&x!==null&&x!=='';
+const round=x=>Math.round(x*100)/100;
+function allowed(r,hist,mins,now){
+ if(isSet(r.after)&&mins<r.after)return false;
+ if(isSet(r.before)&&mins>=r.before)return false;
+ const seen=c=>c.n>0&&hist.slice(-c.n).some(v=>matches(v,c.t));
+ if(r.was&&!seen(r.was))return false;
+ if(r.not&&seen(r.not))return false;
+ if(r.streak&&!(hist.length>=r.streak.n&&hist.slice(-r.streak.n).every(v=>matches(v,r.streak.t))))return false;
+ if(r.total){
+  const got=hist.filter(v=>matches(v,r.total.t)).reduce((a,v)=>a+v.sec,0)/60;
+  if(r.total.dir==='under'?got>=r.total.mins:got<r.total.mins)return false;
+ }
+ if(r.clock){
+  const m=t=>{const [h,mi]=t.split(':');return h*60+ +mi},a=m(r.clock.from),b=m(r.clock.to);
+  const mode=r.clock.mode||'between';
+  if(mode==='after'?now<a:mode==='before'?now>=b:a<=b?now<a||now>=b:now<a&&now>=b)return false;
+ }
+ if(r.once&&stat(r).wins)return false;
+ return true;
+}
+/* empty chance = auto: splits whatever the typed ones leave */
+function chances(list){
+ let used=0,autos=0;
+ for(const r of list){if(isSet(r.chance))used+=+r.chance;else autos++}
+ const each=autos?Math.max(0,100-used)/autos:0;
+ return list.map(r=>isSet(r.chance)?+r.chance:each);
+}
+/* keep the typed number; shrink the other typed ones if the total passes 100 */
+function rebalance(items,edited,key){
+ edited[key]=Math.min(100,edited[key]);
+ const others=items.filter(o=>o!==edited&&isSet(o[key])),sum=others.reduce((a,o)=>a+ +o[key],0);
+ if(sum+edited[key]>100)for(const o of others)o[key]=round(o[key]*(100-edited[key])/sum);
+}
+/* t is 'v:id' or 'g:name'; counts what has played so far */
+const countIn=(hist,t,n)=>(n?hist.slice(-n):hist).filter(v=>matches(v,t)).length;
+let freed=[],lockedBy=[];
+/* anything that some rule can unlock starts out locked */
+function unlockTargets(){
+ const found=new Set(),walk=r=>{if(r.unlock)found.add(r.unlock);(r.also||[]).forEach(walk)};
+ for(const k of ['vrules','vglobal'])for(const id in S[k])if(byId(id))S[k][id].forEach(walk);
+ S.groups.concat('long','short').forEach(g=>S.grp[g]&&walk(S.grp[g]));walk(S.all);
+ return [...found];
+}
+
+function unlocked(v,mins,hist=[]){
+ if(freed.some(t=>matches(v,t)))return true;
+ if(lockedBy.some(t=>matches(v,t)))return false;
+ return mins>=(+S.unlock[v.id]||0)&&(!S.needs[v.id]||countIn(hist,S.needs[v.id])>0);
+}
+/* max plays per mix and cooldown, set on videos and groups */
+function withinLimits(v,hist){
+ return ['v:'+v.id,...groupNames().filter(g=>inGroup(v,g)).map(g=>'g:'+g)].every(t=>{
+  const l=S.limit[t];if(!l)return true;
+  if(l.max&&countIn(hist,t)>=l.max)return false;
+  return !(l.cool&&countIn(hist,t,l.cool));
+ });
+}
+let stats=new Map();
+const stat=r=>stats.get(r)||stats.set(r,{wins:0,misses:0}).get(r);
+/* a rule's chance after "changing chance" adjustments */
+function adjusted(r,base,mins){
+ const m=r.ramp;if(!m)return base;
+ const s=stat(r);
+ return Math.max(0,Math.min(100,base+(m.mode==='jump'?(mins>=(+m.at||0)?+m.hour||0:0):(+m.hour||0)*mins/60)+(+m.miss||0)*s.misses-(+m.win||0)*s.wins));
+}
+/* candidates a rule may choose: its target, filtered by length against the current video */
+function candidates(r,list,hist){
+ const prev=hist[hist.length-1];
+ return list.filter(v=>matches(v,r.target||'any')&&(!r.len||!prev||(r.len==='longer'?v.sec>prev.sec:v.sec<prev.sec)));
+}
+/* one shared roll; totals over 100 are scaled down */
+function pickRule(rules,hist,mins,pool,now){
+ const ok=rules.filter(r=>allowed(r,hist,mins,now)&&candidates(r,pool,hist).length);
+ const p=chances(ok).map((x,i)=>adjusted(ok[i],x,mins));
+ let x=Math.random()*Math.max(100,p.reduce((a,b)=>a+b,0)),won=null;
+ for(const [i,r] of ok.entries()){
+  x-=p[i];
+  if(x<0){const c=candidates(r,pool,hist);won={r,v:r.target[0]==='v'?c[0]:(weighted(c)||c[Math.floor(Math.random()*c.length)])};break}
+ }
+ for(const r of ok)stat(r)[r===won?.r?'wins':'misses']++;
+ return won;
+}
+function roll(startId){
+ const c=S.cfg,max=Math.min(c.count||50,50),hist=[],out=[],later=[],blocks=[],chain=[];let secs=0,force=null;
+ const gap=Math.min(c.gap||0,S.videos.length-1),began=new Date();
+ stats=new Map();freed=[];lockedBy=unlockTargets();
+ const full=()=>out.length>=max||(c.hours&&secs>=c.hours*3600);
+ const play=(v,why)=>{out.push({v,why});hist.push(v);secs+=v.sec};
+ const clock=()=>{const d=new Date(began.getTime()+secs*1000);return d.getHours()*60+d.getMinutes()};
+ const blocked=v=>blocks.some(b=>matches(v,b.t)&&(b.secs!==undefined?secs<b.secs:out.length<b.end));
+ const forced=()=>force&&out.length<force.end?force.list:null;
+ const state=()=>{
+  const mins=secs/60,recent=new Set(gap?hist.slice(-gap).map(v=>v.id):[]),booked=new Set(later.map(l=>l.rule.target));
+  let open=S.videos.filter(v=>unlocked(v,mins,hist)&&withinLimits(v,hist)&&!blocked(v));
+  const f=forced();
+  const inList=v=>f.some(t=>matches(v,t));
+  if(f&&open.some(inList))open=open.filter(inList);
+  return {mins,open,pool:open.filter(v=>!recent.has(v.id)&&!booked.has('v:'+v.id))};
+ };
+ const choose=rule=>{
+  const {open,pool}=state();
+  let list=candidates(rule,pool,hist);if(!list.length)list=candidates(rule,open,hist);
+  return weighted(list)||list[0];
+ };
+ const passes=a=>{
+  if(!allowed(a,hist,secs/60,clock()))return false;
+  const ok=Math.random()*100<adjusted(a,isSet(a.chance)?+a.chance:100,secs/60);
+  stat(a)[ok?'wins':'misses']++;return ok;
+ };
+ const effects=a=>{
+  if(a.block)blocks.push(a.block.unit==='min'?{t:a.block.t,secs:secs+a.block.n*60}:{t:a.block.t,end:out.length+a.block.n});
+  if(a.force)force={list:a.force.list,end:a.force.unit==='rest'?Infinity:out.length+a.force.n};
+  if(a.chain)chain.push(...a.chain);
+  if(a.unlock)freed.push(a.unlock);
+ };
+ /* run a rule's follow-ups; returns the video that will really play */
+ const follow=(rule,v)=>{
+  const won=[];
+  for(const a of rule.also||[]){
+   if(!a.target&&!a.block&&!a.force&&!a.chain&&!a.unlock)continue;
+   if(a.delay){if(Math.random()*100<(isSet(a.chance)?+a.chance:100))later.push({left:+a.delay,rule:a});continue}
+   if(!passes(a))continue;
+   effects(a);
+   if(a.target)won.push(a);else follow(a,v);
+  }
+  /* highest priority swap wins; ties (all 0 by default) are picked at random */
+  const top=Math.max(...won.map(a=>+a.priority||0)),best=won.filter(a=>(+a.priority||0)===top);
+  if(best.length){const a=best[Math.floor(Math.random()*best.length)],other=choose(a);if(other)return follow(a,other)}
+  return v;
+ };
+ /* global rules plus the rules of the video's groups; a swapped-in video does not re-run them */
+ const everywhere=v=>{
+  const swap=follow({also:[...(S.all.also||[]),...groupNames().filter(g=>inGroup(v,g)).flatMap(g=>S.grp[g]?.also||[])]},v);
+  const {open}=state();
+  /* a new block or forced group also applies to the video about to play */
+  return open.includes(swap)||!open.length?swap:weighted(open)||open[0];
+ };
+ let next=byId(startId)||weighted(S.videos.filter(v=>unlocked(v,0))),why='start';
+ while(next&&!full()){
+  play(next,why);
+  for(const l of later)l.left--;
+  const main=next;
+  /* slot in anything whose turn has come */
+  for(let k=0;k<later.length&&!full();){
+   if(later[k].left>0){k++;continue}
+   const a=later.splice(k,1)[0].rule;
+   if(!allowed(a,hist,secs/60,clock()))continue;
+   effects(a);
+   let v=a.target&&choose(a);
+   if(v){v=everywhere(follow(a,v));play(v,'slotted in')}
+  }
+  if(full())break;
+  if(chain.length){
+   next=choose({target:chain.shift()});why='chain';
+   if(next)continue;
+  }
+  const {mins,open,pool}=state();
+  let won=pickRule(S.vrules[main.id]||[],hist,mins,pool,clock());why='video rule';
+  if(!won){won=pickRule(pool.flatMap(v=>(S.vglobal[v.id]||[]).map(r=>({...r,chance:+r.chance||0,target:'v:'+v.id}))),hist,mins,pool,clock());why='global chance'}
+  next=won?.v;
+  /* the winning rule then rolls its own nested rules */
+  if(next){const final=follow(won.r,next);if(final!==next){next=final;why='changed by follow-up'}}
+  if(!next){next=weighted(pool)||weighted(open);why='random'}
+  if(next){const swap=everywhere(next);if(swap!==next){next=swap;why='changed by global or group rule'}}
+ }
+ return {out,secs};
+}
+
+/* screens */
+let mix=null,pickDone=null,q='';
+const opened=new Set(),scrolls={};
+const cur=()=>history.state||{s:'home',d:0};
+function go(s,a){scrolls[cur().d]=scrollY;history.pushState({s,a,d:cur().d+1},'');draw('fwd')}
+addEventListener('popstate',()=>draw('back'));
+history.scrollRestoration='manual';
+function redraw(){const y=scrollY;draw('');scrollTo(0,y)}
+function draw(anim){
+ const {s,a,d}=cur(),[title,...nodes]=(SCREENS[s]||SCREENS.home)(a);
+ $('top').replaceChildren(d?el('button',{textContent:'←',ariaLabel:'Back',onclick:()=>history.back()}):'',el('h1',{textContent:title}));
+ const m=$('screen');m.className='';m.replaceChildren(...nodes);
+ if(anim){void m.offsetWidth;m.className=anim;scrollTo(0,anim==='back'?scrolls[d]||0:0)}
+}
+const big=(text,sub,onclick,cls='')=>el('button',{className:'big '+cls,onclick},text,sub?el('small',{textContent:sub}):'');
+const pic=(v,cls)=>v.thumb?el('img',{className:cls,src:v.thumb.replace('/default.','/mqdefault.'),alt:''}):el('div',{className:cls});
+const card=(v,onclick,extra='')=>el('button',{className:'vid',onclick},pic(v,'thumb'),el('div',{},el('div',{textContent:v.title}),el('small',{textContent:fmt(v.sec)+extra})));
+function fold(key,title,...kids){
+ const d=el('details',{open:opened.has(key)},el('summary',{textContent:title}),...kids);
+ d.ontoggle=()=>d.open?opened.add(key):opened.delete(key);return d;
+}
+function num(val,on,ph=''){
+ const i=el('input',{type:'number',inputMode:'numeric',min:0,className:'n',value:val??'',placeholder:ph});
+ i.onchange=()=>{on(i.value===''?'':Math.max(0,+i.value));save()};return i;
+}
+function hm(obj,k){
+ const on=obj[k]!==''&&obj[k]!=null&&obj[k]!==0;
+ const set=()=>{obj[k]=h.value===''&&m.value===''?'':(+h.value||0)*60+(+m.value||0)};
+ const h=num(on?Math.floor(obj[k]/60):'',()=>set(),'0'),m=num(on?obj[k]%60:'',()=>set(),'0');
+ return [el('span',{className:'time'},h,' h ',m,' m')];
+}
+/* a searchable list of videos; typing only refreshes the list */
+function list(onPick,extra=()=>'' ){
+ const box=el('div'),find=el('input',{className:'w',placeholder:'Search videos',value:q});
+ const fill=()=>box.replaceChildren(...S.videos.filter(v=>v.title.toLowerCase().includes(q.toLowerCase())).map(v=>card(v,()=>onPick(v),extra(v))));
+ find.oninput=()=>{q=find.value;fill()};fill();
+ return [find,box];
+}
+function pickScreen(withGroups,done){pickDone={withGroups,done};q='';go('pick')}
+const label=t=>t==='any'?'any video':t[0]==='g'?'group: '+t.slice(2):(byId(t.slice(2))?.title||'missing video');
+const targetBtn=(t,on)=>el('button',{textContent:label(t)+' ▾',onclick:()=>pickScreen(true,x=>{on(x);save()})});
+const ICONS={chance:'🎲',unlock:'🔓',instead:'🔀',later:'⏭️',block:'🚫',force:'🎯',chain:'🔗',
+ after:'⏱️',before:'⏳',was:'✅',not:'❌',streak:'🔁',total:'📊',clock:'🕒',len:'📏',ramp:'📈',once:'1️⃣'};
+/* slide-up menu of big buttons; groups is [[heading,[[value,text]]]] */
+function closeMenu(){$('menu')?.remove()}
+addEventListener('popstate',closeMenu);
+function menu(title,groups,onPick){
+ closeMenu();
+ const sheet=el('div',{className:'sheet'},el('b',{textContent:title}));
+ for(const [heading,items] of groups){
+  if(!items.length)continue;
+  if(heading)sheet.append(el('small',{textContent:heading}));
+  sheet.append(el('div',{className:'tiles'},...items.map(([value,text])=>el('button',{className:'tile',onclick:()=>{closeMenu();onPick(value)}},
+   ICONS[value]?el('span',{textContent:ICONS[value]}):'',text))));
+ }
+ sheet.append(el('button',{className:'w',textContent:'Cancel',onclick:closeMenu}));
+ document.body.append(el('div',{id:'menu',onclick:e=>{if(e.target.id==='menu')closeMenu()}},sheet));
+}
+const CONDITIONS={after:'After listening',before:'Before listening',was:'Was played',not:'Not played',
+ streak:'In a row',total:'Group total time',clock:'Time of day',len:'Longer / shorter',ramp:'Changing chance',once:'Only once'};
+const fresh=k=>({after:60,before:180,was:{t:'any',n:5},not:{t:'any',n:5},streak:{t:'g:long',n:2},total:{t:'g:long',dir:'over',mins:60},
+ clock:{from:'00:00',to:'06:00'},len:'longer',ramp:{hour:0,miss:0,win:0},once:true})[k];
+function choice(obj,k,opts){
+ return el('button',{textContent:(opts.find(o=>o[0]===obj[k])?.[1]||'choose')+' ▾',onclick:()=>menu('Choose one',[['',opts]],v=>{obj[k]=v;save();redraw()})});
+}
+function time(obj,k){
+ const i=el('input',{type:'time',value:obj[k]});i.onchange=()=>{if(i.value){obj[k]=i.value;save()}};return i;
+}
+const count=(obj,k)=>num(obj[k],x=>obj[k]=+x||0);
+/* like num but allows minus numbers */
+function signed(obj,k){
+ const i=el('input',{type:'number',className:'n',value:obj[k]});i.onchange=()=>{obj[k]=+i.value||0;save()};return i;
+}
+function condition(r,k){
+ const x=el('button',{textContent:'✕',ariaLabel:'Remove condition',onclick:()=>{delete r[k];save();redraw()}});
+ const c=r[k],t=()=>targetBtn(c.t,v=>c.t=v);
+ const body={
+  after:()=>['Only after',...hm(r,k)],
+  before:()=>['Only before',...hm(r,k)],
+  was:()=>['Only if',t(),'in the last',count(c,'n'),'videos'],
+  not:()=>['Only if NOT',t(),'in the last',count(c,'n'),'videos'],
+  streak:()=>['Only after',count(c,'n'),'in a row from',t()],
+  total:()=>['Only if time from',t(),'is',choice(c,'dir',[['over','over'],['under','under']]),count(c,'mins'),'min'],
+  clock:()=>{
+   c.mode||='between';
+   const m=choice(c,'mode',[['between','between'],['after','only after'],['before','only before']]);
+   m.addEventListener('change',redraw);
+   return ['Time of day:',m,...(c.mode!=='before'?[time(c,'from')]:[]),...(c.mode==='between'?['and']:[]),...(c.mode!=='after'?[time(c,'to')]:[])];
+  },
+  len:()=>['Only pick something',choice(r,k,[['longer','longer'],['shorter','shorter']]),'than the current video'],
+  ramp:()=>{
+   c.mode||='smooth';
+   const m=choice(c,'mode',[['smooth','gradually, per hour'],['jump','all at once, after']]);
+   m.addEventListener('change',redraw);
+   return ['Time:',m,'+',signed(c,'hour'),'%',...(c.mode==='jump'?['after',...hm(c,'at')]:['per hour']),'· each miss +',signed(c,'miss'),'%, each win −',signed(c,'win'),'%'];
+  },
+  once:()=>['Fires only once per mix']
+ }[k]();
+ return el('div',{className:'row sub'},...body,x);
+}
+function conditions(r){
+ const left=Object.entries(CONDITIONS).filter(([k])=>!isSet(r[k]));
+ const add=el('button',{className:'w add',textContent:'＋ Add condition',onclick:()=>menu('Add a condition',[['',left]],k=>{r[k]=fresh(k);save();redraw()})});
+ return [...Object.keys(CONDITIONS).filter(k=>isSet(r[k])).map(k=>condition(r,k)),add];
+}
+const PARTS={chance:'Chance %',instead:'Play instead',later:'Slot in later',block:'Block',force:'Only play from list',chain:'Fixed chain',unlock:'Unlock'};
+function followUp(parent,a,title='↳ If that wins'){
+ const has=k=>['block','force','chain','unlock'].includes(k)?!!a[k]:k==='chance'?isSet(a.chance):k==='instead'?!!a.target&&!a.delay:!!a.delay;
+ const drop=(...keys)=>el('button',{textContent:'✕',ariaLabel:'Remove',onclick:()=>{for(const k of keys)delete a[k];save();redraw()}});
+ const acts=Object.entries(PARTS).filter(([k])=>!has(k)&&!(a.target&&(k==='instead'||k==='later')));
+ const conds=Object.entries(CONDITIONS).filter(([k])=>!isSet(a[k]));
+ const add=el('button',{className:'w add',textContent:'＋ Add to this rule',onclick:()=>menu('Add to this rule',[['Does this',acts],['Only when',conds]],pick)});
+ const pick=k=>{
+  if(k==='chance')a.chance=50;
+  else if(k==='instead'||k==='later'){pickScreen(true,t=>{a.target=t;if(k==='later')a.delay=1;save()});return}
+  else if(k==='block'){pickScreen(true,t=>{a.block={t,n:30,unit:'min'};save()});return}
+  else if(k==='force'){pickScreen(true,t=>{a.force={list:[t],n:3,unit:'rest'};save()});return}
+  else if(k==='unlock'){pickScreen(true,t=>{if(t==='any')return;a.unlock=t;save()});return}
+  else if(k==='chain'){pickScreen(true,t=>{a.chain=[t];save()});return}
+  else a[k]=fresh(k);
+  save();redraw();
+ };
+ return el('div',{className:'nest'},el('b',{textContent:title}),
+  has('chance')?el('div',{className:'row sub'},num(a.chance,x=>a.chance=x===''?100:Math.min(100,x)),'% chance',drop('chance')):'',
+  ...Object.keys(CONDITIONS).filter(k=>isSet(a[k])).map(k=>condition(a,k)),
+  has('instead')?el('div',{className:'row sub'},'Play instead:',targetBtn(a.target,x=>a.target=x),drop('target')):'',
+  !a.delay?el('div',{className:'row sub'},'Priority',num(a.priority??0,x=>a.priority=x===''?0:x),el('small',{textContent:'Higher wins. Ties are random.'})):'',
+  has('later')?el('div',{className:'row sub'},'Slot in',targetBtn(a.target,x=>a.target=x),'after',num(a.delay,x=>a.delay=Math.max(1,+x||1)),'video(s)',drop('target','delay')):'',
+  a.block?el('div',{className:'row sub'},'Block',targetBtn(a.block.t,x=>a.block.t=x),'for',count(a.block,'n'),choice(a.block,'unit',[['min','minutes'],['videos','videos']]),drop('block')):'',
+  a.force?el('div',{className:'row sub'},'Only play from:',
+   ...a.force.list.map((t,i)=>el('span',{className:'time'},targetBtn(t,x=>a.force.list[i]=x),
+    a.force.list.length>1?el('button',{textContent:'✕',ariaLabel:'Remove from list',onclick:()=>{a.force.list.splice(i,1);save();redraw()}}):'')),
+   el('button',{textContent:'+ Add to list',onclick:()=>pickScreen(true,t=>{if(!a.force.list.includes(t))a.force.list.push(t);save()})}),
+   (()=>{const d=choice(a.force,'unit',[['rest','for the rest of the playlist'],['videos','for the next…']]);d.addEventListener('change',redraw);return d})(),
+   ...(a.force.unit==='videos'?[count(a.force,'n'),'videos']:[]),drop('force')):'',
+  a.chain?el('div',{className:'row sub'},'Then play in order:',...a.chain.map((t,i)=>targetBtn(t,x=>a.chain[i]=x)),
+   el('button',{textContent:'+ Next',onclick:()=>pickScreen(true,t=>{a.chain.push(t);save()})}),drop('chain')):'',
+  a.unlock?el('div',{className:'row sub'},'Unlock',targetBtn(a.unlock,x=>{if(x!=='any')a.unlock=x}),'for the rest of the playlist',drop('unlock')):'',
+  add,
+  ...(a.target||a.block||a.force||a.chain||a.unlock?nested(a):[]),
+  el('button',{textContent:'Delete this follow-up',onclick:()=>{parent.also.splice(parent.also.indexOf(a),1);save();redraw()}}));
+}
+function nested(parent,title,add='+ If this wins, add a rule'){
+ return [...(parent.also||[]).map(a=>followUp(parent,a,title)),
+  el('button',{className:'w',textContent:add,onclick:()=>{(parent.also||=[]).push({});save();redraw()}})];
+}
+function rules(arr,isGlobal){
+ const p=chances(arr),total=p.reduce((a,b)=>a+b,0);
+ return [...arr.map((r,i)=>{
+  const pct=num(isGlobal?r.chance:(isSet(r.chance)?r.chance:''),x=>{
+   r.chance=x;if(!isGlobal&&x!=='')rebalance(arr,r,'chance');save();redraw()},isGlobal?'0':String(round(p[i])));
+  return el('div',{className:'card'},
+   el('div',{className:'row'},pct,...(isGlobal?['% chance after any video']:['% to play',targetBtn(r.target,x=>r.target=x),isSet(r.chance)?el('button',{textContent:'Set auto',onclick:()=>{r.chance='';save();redraw()}}):el('small',{textContent:'auto'})])),
+   ...conditions(r),...nested(r),
+   el('button',{textContent:'Delete rule',onclick:()=>{arr.splice(i,1);save();redraw()}}));
+ }),
+ !isGlobal&&arr.length?el('p',{},el('small',{textContent:'Left over for a global chance or random pick: '+round(Math.max(0,100-total))+'%'})):'',
+ el('button',{className:'big',textContent:'+ Add rule',onclick:()=>{arr.push(isGlobal?{chance:10,target:'any'}:{chance:'',target:'any'});save();redraw()}})];
+}
+function limits(t){
+ const l=S.limit[t]||{};
+ const field=k=>num(l[k]||'',x=>{l[k]=+x||0;S.limit[t]=l},'off');
+ return [el('div',{className:'row'},'Max plays per mix',field('max')),el('div',{className:'row'},'Cooldown',field('cool'),'videos before it can repeat')];
+}
+function newGroup(vid){
+ const name=el('input',{placeholder:'New group name'});
+ return el('div',{className:'row'},name,el('button',{textContent:'Add group',onclick:()=>{
+  const n=name.value.trim().toLowerCase();if(!n||groupNames().includes(n))return;
+  S.groups.push(n);if(vid)(S.member[vid]||=[]).push(n);save();redraw()}}));
+}
+const members=(g,skip)=>S.videos.filter(v=>v.id!==skip&&inGroup(v,g));
+function start(id){mix=roll(id);go('mix')}
+function copyFrom(src,dst){
+ for(const k of ['vrules','vglobal','unlock','share','needs']){
+  if(S[k][src]===undefined)delete S[k][dst];else S[k][dst]=JSON.parse(JSON.stringify(S[k][src]));
+ }
+ const l=S.limit['v:'+src];if(l)S.limit['v:'+dst]={...l};else delete S.limit['v:'+dst];
+ save();
+}
+function exportRules(){
+ const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify({...S,key:''})])),download:'rules.json'});a.click();
+}
+function apply(d){if(!Array.isArray(d.videos))throw new Error('bad file');const key=S.key;S=upgrade(d);S.key=key;store()}
+
+const SCREENS={
+ home:()=>['ASMR Mixer',
+  big('Continue ▶',S.videos.length?S.videos.length+' videos ready':'Load your videos first',()=>go(S.videos.length?'start':'setup'),'main'),
+  mix?big('Last mix',mix.out.length+' videos',()=>go('mix')):'',
+  big('Videos','Rules, chances and groups',()=>{q='';go('videos')}),
+  big('Groups','See what is in each one',()=>go('groups')),
+  big('Global rules','Run on every video',()=>go('global')),
+  big('Settings','Playlist, backup, mix length',()=>go('setup'))],
+ start:()=>['Start',
+  big('🎲 Start with random video','',()=>start(''),'main'),
+  big('🎯 Start from certain video','',()=>{q='';go('startPick')})],
+ startPick:()=>['Pick the first video',...list(v=>start(v.id))],
+ videos:()=>['Videos',...list(v=>go('video',v.id),v=>(S.vrules[v.id]?.length||S.vglobal[v.id]?.length||S.unlock[v.id])?' · has rules':'')],
+ video:id=>{
+  const v=byId(id);if(!v)return SCREENS.videos();
+  const mine=S.groups.filter(g=>inGroup(v,g));
+  return ['Video',pic(v,'hero'),el('h2',{textContent:v.title}),
+   el('small',{textContent:[fmt(v.sec),...groupNames().filter(g=>inGroup(v,g))].join(' · ')}),
+   fold('groups','Groups ('+mine.length+')',
+    ...groupNames().map(g=>{
+     const auto=g==='long'||g==='short';
+     const c=el('input',{type:'checkbox',checked:inGroup(v,g),disabled:auto});
+     c.onchange=()=>{const m=new Set(S.member[v.id]);c.checked?m.add(g):m.delete(g);S.member[v.id]=[...m];save();redraw()};
+     return fold('g:'+g,g+' ('+members(g).length+')',
+      el('label',{className:'check'},c,auto?'Automatic, by length':'This video is in this group'),
+      el('button',{className:'w',textContent:'Rules for this group ('+(S.grp[g]?.also?.length||0)+')',onclick:()=>go('group',g)}),
+      ...members(g,v.id).map(x=>card(x,()=>go('video',x.id))));
+    }),newGroup(v.id)),
+   fold('unlock','🔒 Unlock'+(S.unlock[id]||S.needs[id]||unlockTargets().some(t=>matches(v,t))?' (locked)':''),
+    unlockTargets().some(t=>matches(v,t))?el('p',{},el('small',{textContent:'Starts locked: a rule unlocks it.'})):'',
+    el('div',{className:'row'},'Locked until I have listened',...hm(S.unlock,id)),
+    el('div',{className:'row'},'Locked until this has played:',el('button',{textContent:(S.needs[id]?label(S.needs[id]):'nothing')+' ▾',onclick:()=>pickScreen(true,t=>{if(t==='any')delete S.needs[id];else S.needs[id]=t;save()})}),
+     S.needs[id]?el('button',{textContent:'✕',onclick:()=>{delete S.needs[id];save();redraw()}}):'')),
+   fold('after','After this video ('+(S.vrules[id]?.length||0)+')',...rules(S.vrules[id]||=[],false)),
+   fold('global','Global chance ('+(S.vglobal[id]?.length||0)+')',el('small',{textContent:'Lets this video be rolled after any video.'}),...rules(S.vglobal[id]||=[],true)),
+   fold('more','Limits and random %',
+    ...limits('v:'+id),
+    el('div',{className:'row'},'Random pick chance',num(S.share[id]??'',x=>{if(x==='')delete S.share[id];else{S.share[id]=x;const all=S.videos.map(v=>({id:v.id,p:S.share[v.id]})),me=all.find(o=>o.id===id);rebalance(all,me,'p');for(const o of all)if(o.p!==undefined)S.share[o.id]=o.p}save();redraw()},'auto'),'%'),
+    el('p',{},el('small',{textContent:'Now: '+(+shares()[id].toFixed(2))+'%. Leave empty for auto. 0 = only through rules.'})),
+    el('button',{textContent:'Reset all videos to auto',onclick:()=>{if(confirm('Reset every video to auto?')){S.share={};save();redraw()}}})),
+   big('Copy rules from another video','Replaces rules, unlock time and random %',()=>pickScreen(false,t=>{copyFrom(t.slice(2),id)}))];
+ },
+ pick:()=>{
+  if(!pickDone)return SCREENS.home();
+  const {withGroups,done}=pickDone,choose=t=>{done(t);history.back()};
+  return ['Choose',...(withGroups?[big('Any video','',()=>choose('any')),...groupNames().map(g=>big('Group: '+g,'',()=>choose('g:'+g)))]:[]),...list(v=>choose('v:'+v.id))];
+ },
+ global:()=>['Global rules',el('p',{},el('small',{textContent:'Checked every time a video is about to play.'})),
+  el('div',{},...nested(S.all,'Global rule','+ Add global rule'))],
+ groups:()=>['Groups',...groupNames().map(g=>big(g,members(g).length+' videos',()=>go('group',g))),newGroup()],
+ group:g=>[g,el('h3',{textContent:'If a video from this group plays'}),el('div',{},...nested(S.grp[g]||={},'Group rule','+ Add group rule')),...limits('g:'+g),el('h3',{textContent:'Videos'}),...members(g).map(v=>card(v,()=>go('video',v.id))),
+  members(g).length?'':el('p',{textContent:'Nothing here yet. Open a video and tick this group.'}),
+  S.groups.includes(g)?big('Delete group','',()=>{
+   if(!confirm('Delete '+g+' and rules that use it?'))return;
+   S.groups=S.groups.filter(x=>x!==g);delete S.grp[g];
+   for(const k in S.member)S.member[k]=S.member[k].filter(x=>x!==g);
+   for(const k of ['vrules','vglobal'])for(const id in S[k])S[k][id]=S[k][id].filter(r=>(k==='vglobal'||r.target!=='g:'+g)&&r.was?.t!=='g:'+g&&r.not?.t!=='g:'+g);
+   const t='g:'+g,clean=r=>{
+    for(const k of ['was','not','streak','total','block'])if(r[k]?.t===t)delete r[k];
+    if(r.unlock===t)delete r.unlock;
+    if(r.force){r.force.list=r.force.list.filter(x=>x!==t);if(!r.force.list.length)delete r.force}
+    if(r.chain){r.chain=r.chain.filter(x=>x!==t);if(!r.chain.length)delete r.chain}
+    for(const a of r.also||[]){if(a.target===t){delete a.target;delete a.delay}clean(a)}
+   };
+   for(const k of ['vrules','vglobal'])for(const id in S[k])S[k][id].forEach(clean);
+   Object.values(S.grp).forEach(clean);clean(S.all);
+   for(const id in S.needs)if(S.needs[id]===t)delete S.needs[id];
+   delete S.limit[t];
+   save();history.back()}):''],
+ mix:()=>{
+  if(!mix)return SCREENS.home();
+  const ids=mix.out.map(o=>o.v.id);
+  return [mix.out.length+' videos · '+fmt(mix.secs),
+   ids[0]?.startsWith('demo')?el('p',{textContent:'Fake videos, so there is nothing to open.'}):el('a',{className:'btn main',target:'_blank',textContent:'▶ Open in YouTube',href:'https://www.youtube.com/watch_videos?video_ids='+ids.join(',')}),
+   ...mix.out.map((o,i)=>card(o.v,()=>go('video',o.v.id),' · '+(i+1)+' · '+o.why))];
+ },
+ setup:()=>{
+  const c=S.cfg,key=el('input',{type:'password',className:'w',placeholder:'YouTube Data API key',value:S.key});
+  const pl=el('input',{className:'w',placeholder:'Playlist link (public or unlisted)',value:S.pl});
+  const status=el('p'),file=el('input',{type:'file',accept:'.json',className:'w'});
+  file.onchange=async()=>{try{apply(JSON.parse(await file.files[0].text()));redraw()}catch(e){alert('Not a rules file')}};
+  return ['Settings',
+   el('div',{className:'card'},key,el('div',{className:'row'},pl),big('Load playlist','',()=>load(key.value.trim(),pl.value.trim(),status),'main'),status,
+    big('Try with fake videos','',()=>demo(status))),
+   el('div',{className:'card'},
+    el('div',{className:'row'},'"Long" means at least',num(c.longMin,x=>c.longMin=x),'min'),
+    el('div',{className:'row'},'No repeats within',num(c.gap,x=>c.gap=x),'videos'),
+    el('div',{className:'row'},'Mix length',num(c.count,x=>c.count=x),'videos (max 50)'),
+    el('div',{className:'row'},'or stop after',num(c.hours,x=>c.hours=x),'hours (0 = off)')),
+   el('div',{className:'card'},big('Save rules.json','Upload it next to index.html to auto-load',exportRules),el('small',{textContent:'Or load a file by hand:'}),file)];
+ }
+};
+/* loading */
+const iso=d=>{const m=d.match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/)||[];return (+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0)};
+async function api(path,params){
+ const r=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+new URLSearchParams({...params,key:S.key}));
+ const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);return j;
+}
+async function load(key,pl,status){
+ S.key=key;S.pl=pl;const id=(pl.match(/list=([\w-]+)/)||[])[1]||pl;
+ if(!key||!id)return alert('Need both a key and a playlist link');
+ status.textContent='Loading...';
+ try{
+  const ids=[];let page='';
+  do{const j=await api('playlistItems',{part:'contentDetails',playlistId:id,maxResults:50,pageToken:page});
+   ids.push(...j.items.map(i=>i.contentDetails.videoId));page=j.nextPageToken||''}while(page);
+  const vids=[],uniq=[...new Set(ids)];
+  for(let i=0;i<uniq.length;i+=50){const j=await api('videos',{part:'snippet,contentDetails',id:uniq.slice(i,i+50).join(',')});
+   for(const x of j.items){const sec=iso(x.contentDetails.duration);if(sec)vids.push({id:x.id,title:x.snippet.title,sec,thumb:x.snippet.thumbnails.default?.url})}}
+  S.videos=vids;mix=null;save();status.textContent='Loaded '+vids.length+' videos';
+ }catch(e){status.textContent='Error: '+e.message}
+}
+function demo(status){
+ if(S.videos.length&&!S.videos[0].id.startsWith('demo')&&!confirm('Replace your loaded videos with fake ones?'))return;
+ S.videos=Array.from({length:16},(_,i)=>({id:'demo'+i,title:(i%2?'Short':'Long')+' test video '+(i+1),sec:i%2?600+i*30:3600+i*60}));
+ mix=null;save();status.textContent='Fake videos loaded';
+}
+history.replaceState({s:'home',d:0},'');
+draw('');
+/* auto-load rules.json from the same folder if it is newer than what is saved here */
+fetch('rules.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.saved>S.saved){apply(d);if(cur().s==='home')redraw()}}).catch(()=>{});
+</script></body></html>
